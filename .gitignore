@@ -1,0 +1,24 @@
+# Dependencias
+libs/
+downoals/
+hpcc-js-wasm-trunk/
+
+# Archivos de sistema
+.DS_Store
+Thumbs.db
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Carpeta docs si contiene archivos generados (ajusta según tu caso)
+# docs/_build/
+# docs/generated/
+
+# Entorno y configuraciones locales
+.env
+.vscode/
+.idea/
+*.swp
+*.swo

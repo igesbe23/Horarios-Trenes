@@ -1,0 +1,61 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+.top-div, .bottom-div {
+    padding: 10px;
+    background-color: #f0f0f0;
+}
+
+.canvas-container {
+    position: relative;
+    flex-grow: 1;
+    min-height: 200px;
+    overflow: visible;
+    border: 1px solid #ccc;
+}
+
+#network, #results {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: white;
+}
+
+#network {
+    cursor: grab;
+    display: block;
+}
+
+#network:active {
+    cursor: grabbing;
+}
+
+.controls {
+    padding: 10px;
+    background-color: #eee;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+button, input, select {
+    padding: 5px;
+}
+
+.simulation_controls {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 10px;
+    padding: 10px;
+}

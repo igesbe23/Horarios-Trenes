@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@hpcc-js/wasm": "^2.24.3",
+    "@hpcc-js/wasm-base91": "^1.4.2"
+  }
+}

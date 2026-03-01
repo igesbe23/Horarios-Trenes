@@ -1,0 +1,953 @@
+<!DOCTYPE .txt>
+<html>
+<head>
+    <style>
+        .container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        
+        .top-div, .bottom-div {
+            padding: 10px;
+            background-color: #f0f0f0;
+        }
+        
+        .canvas-container {
+            position: relative;
+            flex-grow: 1;
+            min-height: 200px;
+            overflow: hidden;
+            border: 1px solid #ccc;
+        }
+        
+        #network {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: white;
+            cursor: grab;
+            display: block; /* Importante para canvas */
+        }
+        
+        #network:active {
+            cursor: grabbing;
+        }
+        
+        .controls {
+            padding: 10px;
+            background-color: #eee;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        
+        button, input, select {
+            padding: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="top-div">
+            <h2>Simulador de Red Ferroviaria</h2>
+        </div>
+        
+        <div class="controls">
+            <div class="control-group">
+                <h3>Añadir Estación</h3>
+                <input type="text" id="stationName" placeholder="Nombre (T/P al inicio)">
+                <input type="number" id="platformCount" placeholder="Número de andenes" min="1" value="2">
+                <button onclick="addStation()">Añadir Estación</button>
+            </div>
+            
+            <div class="control-group">
+                <h3>Eliminar Estación</h3>
+                <input type="text" id="stationToDelete" placeholder="Nombre de estación">
+                <button onclick="deleteStationFromInput()">Eliminar Estación</button>
+            </div>
+            
+            <div class="control-group">
+                <h3>Conexiones</h3>
+                <select id="fromNode"></select>
+                <select id="toNode"></select>
+                <button onclick="addConnection()">Añadir Conexión</button>
+                <button onclick="removeConnection()">Eliminar Conexión</button>
+            </div>
+            
+            <div class="control-group">
+                <h3>Controles</h3>
+                <button onclick="resetView()">Resetear Vista</button>
+                <div>Usa la rueda del ratón para hacer zoom</div>
+                <div>Arrastra con el botón izquierdo para moverte</div>
+            </div>
+        </div>
+        
+        <div class="canvas-container" id="canvasContainer1">
+            <canvas id="network"></canvas>
+        </div>
+        
+        <div class="bottom-div">
+            <div class="simulation_controls">
+                <input type="text" id="stationName" placeholder="Anden + Nombre de estación">
+                <input type="number" id="frecuency" placeholder="# Frecuencia acumulada de paso">
+                <button onclick="FrecCond()">Condicionar a frecuencia acumulada deseada</button>
+                <input type="text" id="stationName" placeholder="Anden + Nombre de estación">
+                <input type="number" id="maxfrecuency" placeholder="# Frecuencia máxima acumulada de paso">
+                <button onclick="maxFrecCond()">Condicionar frecuencia máxima acumulada</button>
+                <input type="text" id="stationName" placeholder="Anden + Nombre de estación">
+                <button onclick="deletFrecCond()">Eliminar condiciones particulares de frecuencia acumulada</button>
+                <button onclick="deletAllFrecCond()">Eliminar todas las condiciones de frecuencia acumulada</button>
+                <button onclick="simulate()">Comenzar simulación</button>
+            </div>
+            <div class="canvas-container" id="canvasContainer2">
+                <canvas id="results"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Variables para zoom y arrastre
+        let scale = 1;
+        let targetScale = 1;
+        let panX = 0;
+        let panY = 0;
+        let targetPanX = 0;
+        let targetPanY = 0;
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let animationId = null;
+        
+        // Variables de la red ferroviaria
+        const canvas = document.getElementById('network');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('canvasContainer');
+        
+        const interspace = 150;
+        let stations = {};  // { stationName: { platforms: [nodes], x, y } }
+        let nodes = [];     // flat list of all platforms
+        let edges = [];
+        let adjacencyMatrix = [];
+        let nodeIdCounter = 0;
+        
+        // Inicializar canvas
+        function initCanvas() {
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            draw();
+        }
+        
+        // Función para resetear la vista
+        function resetView() {
+            targetScale = 1;
+            targetPanX = (canvas.width - contentWidth()) / 2;
+            targetPanY = (canvas.height - contentHeight()) / 2;
+            startAnimation();
+        }
+        
+        // Calcular tamaño del contenido
+        function contentWidth() {
+            if (Object.keys(stations).length === 0) return canvas.width;
+            // Estimación del ancho del contenido
+            return Math.max(...Object.values(stations).map(s => s.x + s.platforms.length * 30 + 30)) - 
+                   Math.min(...Object.values(stations).map(s => s.x - s.platforms.length * 30 - 30));
+        }
+        
+        function contentHeight() {
+            if (Object.keys(stations).length === 0) return canvas.height;
+            // Estimación del alto del contenido
+            return Math.max(...Object.values(stations).map(s => s.y + 100)) - 
+                   Math.min(...Object.values(stations).map(s => s.y - 100)) + 200;
+        }
+        
+        // Aplicar transformación al canvas
+        function applyTransform() {
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.translate(panX, panY);
+            ctx.scale(scale, scale);
+        }
+        
+        // Limitar el área de arrastre
+        function constrainPan() {
+            const contentW = contentWidth() * targetScale;
+            const contentH = contentHeight() * targetScale;
+            
+            const maxPanX = canvas.width - 20;
+            const maxPanY = canvas.height - 20;
+            const minPanX = -contentW + 20;
+            const minPanY = -contentH + 20;
+            
+            targetPanX = Math.min(maxPanX, Math.max(minPanX, targetPanX));
+            targetPanY = Math.min(maxPanY, Math.max(minPanY, targetPanY));
+        }
+        
+        // Animación suave
+        function animate() {
+            // Interpolación para zoom suave
+            scale += (targetScale - scale) * 0.2;
+            
+            // Interpolación para arrastre suave
+            panX += (targetPanX - panX) * 0.2;
+            panY += (targetPanY - panY) * 0.2;
+            
+            applyTransform();
+            drawContent();
+            
+            // Continuar animación si aún no hemos llegado al objetivo
+            if (Math.abs(targetScale - scale) > 0.001 || 
+                Math.abs(targetPanX - panX) > 0.1 || 
+                Math.abs(targetPanY - panY) > 0.1) {
+                animationId = requestAnimationFrame(animate);
+            } else {
+                animationId = null;
+            }
+        }
+        
+        // Iniciar animación si no está en curso
+        function startAnimation() {
+            if (!animationId) {
+                animationId = requestAnimationFrame(animate);
+            }
+        }
+        
+        // Eventos de ratón para arrastre
+        canvas.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            canvas.style.cursor = 'grabbing';
+        });
+        
+        canvas.addEventListener('mousemove', (e) => {
+            if (isDragging) {
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                
+                targetPanX += dx;
+                targetPanY += dy;
+                constrainPan();
+                
+                lastX = e.clientX;
+                lastY = e.clientY;
+                
+                startAnimation();
+            }
+        });
+        
+        canvas.addEventListener('mouseup', () => {
+            isDragging = false;
+            canvas.style.cursor = 'grab';
+        });
+        
+        canvas.addEventListener('mouseleave', () => {
+            isDragging = false;
+            canvas.style.cursor = 'grab';
+        });
+        
+        // Evento de rueda para zoom
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            
+            // Convertir coordenadas del mouse a coordenadas del contenido
+            const contentX = (mouseX - panX) / scale;
+            const contentY = (mouseY - panY) / scale;
+            
+            const zoomIntensity = 0.1;
+            const wheelDelta = e.deltaY < 0 ? 1 : -1;
+            
+            const newScale = targetScale * (1 + wheelDelta * zoomIntensity);
+            
+            // Limitar el zoom mínimo y máximo
+            if (newScale < 0.1) return;
+            if (newScale > 5) return;
+            
+            targetScale = newScale;
+            
+            // Calcular nueva posición para mantener el zoom centrado en el cursor
+            targetPanX = mouseX - contentX * targetScale;
+            targetPanY = mouseY - contentY * targetScale;
+            
+            constrainPan();
+            startAnimation();
+        });
+        
+        // Redimensionamiento
+        window.addEventListener('resize', () => {
+            initCanvas();
+            resetView();
+        });
+        
+        // *******************************************
+        // ** CÓDIGO DE RED FERROVIARIA A CONTINUACIÓN **
+        // *******************************************
+        
+        function addStation() {
+            const input = document.getElementById('stationName').value.trim();
+            const match = input.match(/^(T|P)\s*[^a-zA-Z]*(.*)/i);
+            let type = 'P'; // Por defecto es Pasante
+            let name = input;
+            
+            if (match) {
+                type = match[1].toUpperCase(); // T o P según input
+                name = match[2].trim() || name; // Si no hay nombre después de T/P, mantener el original
+            }
+            
+            const count = parseInt(document.getElementById('platformCount').value);
+            if (!name || isNaN(count) || count <= 0) return;
+
+            // Crear estación
+            stations[name] = {
+                name,
+                type, // 'T' o 'P'
+                x: 0, // Se calculará en el layout
+                y: 0,
+                platforms: []
+            };
+
+            // Añadir andenes
+            for (let i = 0; i < count; i++) {
+                const id = nodeIdCounter++;
+                const node = {
+                    id,
+                    label: `${name}-Andén${i + 1}`,
+                    station: name,
+                    text: `${i + 1}`,
+                    x: 0,
+                    y: 0
+                };
+                nodes.push(node);
+                stations[name].platforms.push(node);
+                updateSelectOptions(node);
+            }
+
+            draw();
+        }
+
+        function deleteStationFromInput() {
+            const name = document.getElementById("stationToDelete").value.trim();
+            if (name) {
+                deleteStation(name);
+            }
+        }
+
+        function deleteStation(name) {
+            if (!stations[name]) return;
+
+            // 1. Eliminar los andenes de esa estación
+            const platformIds = stations[name].platforms.map(p => p.id);
+
+            // 2. Eliminar todos los nodos correspondientes a esos andenes
+            nodes = nodes.filter(n => !platformIds.includes(n.id));
+
+            // 3. Eliminar todas las conexiones relacionadas con esos andenes
+            edges = edges.filter(e => !platformIds.includes(e.from) && !platformIds.includes(e.to));
+
+            // 4. Eliminar la estación
+            delete stations[name];
+
+            draw(); // Redibuja el canvas tras eliminar
+        }
+
+        function updateSelectOptions(node) {
+            const fromSelect = document.getElementById('fromNode');
+            const toSelect = document.getElementById('toNode');
+
+            const optionFrom = document.createElement('option');
+            optionFrom.value = node.id;
+            optionFrom.text = node.label;
+            fromSelect.appendChild(optionFrom);
+
+            const optionTo = document.createElement('option');
+            optionTo.value = node.id;
+            optionTo.text = node.label;
+            toSelect.appendChild(optionTo);
+        }
+
+        function addConnection() {
+            const from = parseInt(document.getElementById('fromNode').value);
+            const to = parseInt(document.getElementById('toNode').value);
+            if (from === to || isNaN(from) || isNaN(to)) return;
+            if (!edges.some(edge => (edge.from === from && edge.to === to))){
+                edges.push({ from, to });
+            }
+            updateAdjacencyMatrix();
+            draw();
+        }
+
+        function removeConnection() {
+            const from = parseInt(document.getElementById('fromNode').value);
+            const to = parseInt(document.getElementById('toNode').value);
+            edges = edges.filter(edge => !(edge.from === from && edge.to === to));
+            updateAdjacencyMatrix();
+            draw();
+        }
+
+        function updateAdjacencyMatrix() {
+            const size = nodeIdCounter;
+            adjacencyMatrix = Array.from({ length: size }, () => Array(size).fill(0));
+            edges.forEach(edge => {
+                adjacencyMatrix[edge.from][edge.to] = 1;
+            });
+            console.log("Matriz de Adyacencia:", adjacencyMatrix);
+        }
+        
+        // Layout mejorado para terminales/pasantes
+        function calculateLayout() {
+            // 1. Identificar terminales reales (sin conexiones entrantes)
+            const realTerminals = Object.keys(stations).filter(name => {
+                if (stations[name].type === 'T') return true;
+                
+                // Verificar si es terminal "de facto" (sin conexiones entrantes)
+                const platforms = stations[name].platforms;
+                return !edges.some(edge => 
+                    platforms.some(p => p.id === edge.to)
+                );
+            });
+
+            // 2. Asignar niveles
+            const visited = new Set();
+            const queue = [...realTerminals.map(name => ({name, level: 0}))];
+            const stationLevels = {};
+
+            while (queue.length > 0) {
+                const {name, level} = queue.shift();
+                if (visited.has(name)) continue;
+
+                visited.add(name);
+                stationLevels[name] = level;
+
+                // Procesar conexiones hacia adelante
+                stations[name].platforms.forEach(platform => {
+                    edges.filter(e => e.from === platform.id).forEach(e => {
+                        const toNode = nodes.find(n => n.id === e.to);
+                        if (toNode && !visited.has(toNode.station)) {
+                            queue.push({
+                                name: toNode.station,
+                                level: level + (stations[toNode.station].type === 'P' ? 1 : 0)
+                            });
+                        }
+                    });
+                });
+            }
+
+            // 3. Posicionamiento horizontal
+            const levels = {};
+            Object.keys(stationLevels).forEach(name => {
+                const level = stationLevels[name];
+                if (!levels[level]) levels[level] = [];
+                levels[level].push(name);
+            });
+
+            // Calcular posiciones
+            Object.keys(levels).forEach(level => {
+                const levelStations = levels[level];
+                const totalWidth = levelStations.reduce((sum, name) => 
+                    sum + stations[name].platforms.length * 30 + 40, 0) + 
+                    (levelStations.length - 1) * 80;
+
+                let x = (contentWidth() - totalWidth) / 2;
+                levelStations.forEach(name => {
+                    stations[name].x = x + (stations[name].platforms.length * 30 + 40) / 2;
+                    stations[name].y = 100 + level * interspace;
+                    
+                    // Posicionar andenes
+                    stations[name].platforms.forEach((p, i) => {
+                        p.x = x + 20 + i * 30;
+                        p.y = stations[name].y + 40;
+                    });
+
+                    x += stations[name].platforms.length * 30 + 40 + 80;
+                });
+            });
+        }
+
+        // Dibujo optimizado
+        function draw() {
+            calculateLayout(); 
+            applyTransform();
+            drawContent();
+        }
+
+        function drawContent() {
+            // Dibujar conexiones con curvas Poligonales
+            ctx.beginPath();
+            edges.forEach(edge => {
+                const fromNode = nodes.find(n => n.id === edge.from);
+                const toNode = nodes.find(n => n.id === edge.to);
+                if (fromNode && toNode) {
+                    const fromStation = stations[fromNode.station];
+                    const toStation = stations[toNode.station];
+                    
+                    if (Math.abs(fromNode.y-toNode.y)<100){
+                        // Ajustar puntos de control para rectas más naturales
+                        const cp1 = {
+                            x: fromNode.x + (toNode.x - fromNode.x) * 0.2,
+                            y: fromNode.y + ((toNode.x - fromNode.x)/(200+Math.abs(toNode.x - fromNode.x)))*interspace/3
+                        };
+                        const cp2 = {
+                            x: toNode.x - (toNode.x - fromNode.x) * 0.2,
+                            y: fromNode.y + ((toNode.x - fromNode.x)/(200+Math.abs(toNode.x - fromNode.x)))*interspace/3
+                        };
+                        
+                        ctx.moveTo(fromNode.x, fromNode.y);
+                        ctx.lineTo(cp1.x,cp1.y);
+                        ctx.lineTo(cp2.x,cp2.y);
+                        ctx.lineTo(toNode.x,toNode.y);
+                        
+                        // Flecha en el tercio final de la conexión
+                        const arrowPos = {
+                            x: (cp1.x+cp2.x) * 0.5,
+                            y: (cp1.y+cp2.y) * 0.5
+                        };
+                        const angle = Math.atan2(cp2.y - cp1.y, cp2.x - cp1.x);
+                        ctx.moveTo(arrowPos.x, arrowPos.y);
+                        ctx.lineTo(
+                            arrowPos.x - 10 * Math.cos(angle - Math.PI/6),
+                            arrowPos.y - 10 * Math.sin(angle - Math.PI/6)
+                        );
+                        ctx.moveTo(arrowPos.x, arrowPos.y);
+                        ctx.lineTo(
+                            arrowPos.x - 10 * Math.cos(angle + Math.PI/6),
+                            arrowPos.y - 10 * Math.sin(angle + Math.PI/6)
+                        );
+                    }else{
+                        // Ajustar puntos de control para rectas más naturales
+                        const cp1 = {
+                            x: fromNode.x + (toNode.x - fromNode.x) * 0.5,
+                            y: fromNode.y + (toNode.y - fromNode.y) * 0.2
+                        };
+                        const cp2 = {
+                            x: toNode.x - (toNode.x - fromNode.x) * 0.5,
+                            y: toNode.y - (toNode.y - fromNode.y) * 0.2
+                        };
+                        
+                        ctx.moveTo(fromNode.x, fromNode.y);
+                        ctx.lineTo(cp1.x,cp1.y);
+                        ctx.lineTo(cp2.x,cp2.y);
+                        ctx.lineTo(toNode.x,toNode.y);
+                        
+                        // Flecha en el tercio final de la conexión
+                        const arrowPos = {
+                            x: (cp1.x+cp2.x) * 0.5,
+                            y: (cp1.y+cp2.y) * 0.5
+                        };
+                        const angle = Math.atan2(cp2.y - cp1.y, cp2.x - cp1.x);
+                        ctx.moveTo(arrowPos.x, arrowPos.y);
+                        ctx.lineTo(
+                            arrowPos.x - 10 * Math.cos(angle - Math.PI/6),
+                            arrowPos.y - 10 * Math.sin(angle - Math.PI/6)
+                        );
+                        ctx.moveTo(arrowPos.x, arrowPos.y);
+                        ctx.lineTo(
+                            arrowPos.x - 10 * Math.cos(angle + Math.PI/6),
+                            arrowPos.y - 10 * Math.sin(angle + Math.PI/6)
+                        );
+                    }
+                }
+            });
+            ctx.strokeStyle = '#555';
+            ctx.lineWidth = 2/scale; // Ajustar grosor según zoom
+            ctx.stroke();
+
+            // Dibujar estaciones
+            Object.values(stations).forEach(station => {
+                const width = station.platforms.length * 30 + 60;
+                const height = 70;
+                
+                // Fondo de estación (color según tipo)
+                ctx.fillStyle = station.type === 'T' ? 
+                    'rgba(255, 200, 200, 0.3)' : 'rgba(200, 200, 255, 0.3)';
+                ctx.fillRect(
+                    station.x - width/2, 
+                    station.y - 10, 
+                    width, 
+                    height
+                );
+                ctx.strokeStyle = station.type === 'T' ? '#f88' : '#88f';
+                ctx.lineWidth = 2/scale;
+                ctx.strokeRect(
+                    station.x - width/2, 
+                    station.y - 10, 
+                    width, 
+                    height
+                );
+                
+                // Nombre de estación con indicador de tipo
+                ctx.fillStyle = '#000';
+                ctx.font = `bold ${14/scale}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.fillText(
+                    `${station.name} (${station.type})`, 
+                    station.x, 
+                    station.y
+                );
+                
+                // Andenes
+                station.platforms.forEach(platform => {
+                    ctx.beginPath();
+                    ctx.arc(platform.x, platform.y, 8/scale, 0, Math.PI * 2);
+                    ctx.fillStyle = station.type === 'T' ? '#ffaaaa' : '#aaaaff';
+                    ctx.fill();
+                    ctx.strokeStyle = '#333';
+                    ctx.lineWidth = 1/scale;
+                    ctx.stroke();
+                    
+                    // Número de andén
+                    ctx.fillStyle = '#000';
+                    ctx.font = `${12/scale}px Arial`;
+                    ctx.textAlign = 'left';
+                    ctx.fillText(
+                        platform.text, 
+                        platform.x + 12/scale, 
+                        platform.y + 4/scale
+                    );
+                });
+            });
+        }
+        
+        // Inicialización
+        initCanvas();
+        resetView();
+    </script>
+</body>
+</html>
+
+//Función que calculaba el layout de las estaciones
+
+function calculateBussyStations(stations,Markov_matrix,node_densities) {
+        let StationDensities_Laplacematrix = Array(stations.length).fill(0).map(_ => Array(stations.length).fill(0));
+        for (const stationId in stations){
+            const j = parseInt(stationId);
+            const fromStation = stations[stationId];
+            StationDensities_Laplacematrix[j][j] = fromStation.platforms.reduce((acc,node)=>{
+                return acc+node_densities[node.id]
+            },0);
+            for (let i=0; i<stations.length; i++){
+                if (i==j) continue;
+                const toStation = stations[i];
+                StationDensities_Laplacematrix[i][j] = toStation.platforms.reduce((acc,fromNode) => acc + fromStation.platforms.reduce((accc,toNode) => accc + Markov_matrix[toNode.id][fromNode.id]*node_densities[fromNode.id],0),0);
+            }
+        }
+        //En la diagonal está + la densidad total de una estación y en la posición i,j - la densidad aportada por j a i, el resultado debería ser aproximadamente una matriz de Laplace
+        //Vamos a utilizar ahora esta información para crear un grafo de estaciones en que las estaciones con alta densidad gravitan al centro del dibujo 
+        let max = StationDensities_Laplacematrix[0][0], I = 0;
+        for (let i = 1; i < StationDensities_Laplacematrix.length; i++) {
+            if (StationDensities_Laplacematrix[i][i] > max) {
+                max = StationDensities_Laplacematrix[i][i];
+                I = i;
+            }
+        }
+        //Bussiest station in middle
+        stations[I].x=0;    
+        stations[I].y=0;
+        //Esta estación estará en el centro del dibujo, las estaciones repelen a otras con el factor proporcional a - la suma de sus densidades totales -L[i][i]+L[j][j] 
+        //y se atraen con el factor proporcional a la suma de sus conexiones L[i][j]+L[j][i]
+        //FUNFACT L[i][j]-L[j][i] es una especie de "conmutador" que te dice cuán asimétrica es la relación entre dos estaciones, idealmente 0, por tanto podemos dar un factor de asimetría al mapa que es la media de las asimetrías
+        const visited = new Set();
+        let queue = [{name: I, dir: 0, pre: I}];
+        while (queue.length != 0){
+            const {name,dir,pre} = queue.shift();
+            if (visited.has(name)) continue;
+
+            visited.add(name);
+            stations[name].platforms.forEach(platform => {
+                networkData.edges.filter(e => {
+                    return e.from === platform.id && (networkData.nodes[e.to].station != stations[name].name)
+                    }).forEach(e => {
+                    const toNode = networkData.nodes.find(n => n.id === e.to);
+                    if (toNode && !visited.has(toNode.station)) {
+                        const r1=100*Math.random()-50;
+                        const r2=100*Math.random()-50;
+                        const modulo = Math.sqrt(Math.pow(dir[0],2)+Math.pow(dir[1],2));
+
+                        if (dir == 0){
+                            const smodulo = Math.sqrt(Math.pow(r1,2)+Math.pow(r2,2));
+                            queue.push({
+                                name: stations.map(n => n.name).indexOf(toNode.station),
+                                dir: [5*r1/smodulo,5*r2/smodulo],
+                                pre: name
+                            }) 
+                        } else {                        
+                            if (dir != 0){
+                                stations[name].x = stations[pre].x + dir[0]*(1+(100+r2)*dir[0]/(modulo))-r1*(dir[1])/(modulo);
+                                stations[name].y = stations[pre].y + dir[1]*(1+(100+r2)*dir[1]/(modulo))+r1*(dir[0])/(modulo);
+                            }
+                            const smodulo = Math.sqrt(Math.pow(stations[name].x,2)+Math.pow(stations[name].y,2));
+                            queue.push({
+                                name: stations.map(n => n.name).indexOf(toNode.station),
+                                dir: [stations[name].x/smodulo,stations[name].y/smodulo],
+                                pre: name
+                            });
+                        }
+                    }
+                });
+            });
+        }
+        // Ahora realizamos la simulación física:
+        for (let st=0;st<phisicsteps;st++){
+            let Force = Array(stations.length).fill([0,0]);
+            for (let i=0;i<StationDensities_Laplacematrix.length;i++){
+                if (i==I) continue;
+                for (let j=0;j<StationDensities_Laplacematrix.length;j++){
+                    if (i==j) continue;
+                    const modulo = Math.sqrt(Math.pow(stations[j].x-stations[i].x,2)+Math.pow(stations[j].y-stations[i].y,2)); //Tomamos norma uno para que salgan cuadraditos 
+                    const rhat = [(stations[j].x-stations[i].x)/(modulo),(stations[j].y-stations[i].y)/(modulo)];
+                    const laplaceFact = 10*(StationDensities_Laplacematrix[i][j]+StationDensities_Laplacematrix[j][i])
+                    let strength = laplaceFact;
+                    if (stations[i].type == "T" && stations[j].type == "T"){
+                        strength = strength - 10/modulo
+                    }
+                    Force[i]=[Force[i][0]+rhat[0]*strength,Force[i][1]+rhat[1]*strength];//
+                }
+            }
+            for (let i=0;i<StationDensities_Laplacematrix.length;i++){
+                if (i==I) continue;
+                stations[i].x = stations[i].x + phisicstrength*Force[i][0];
+                stations[i].y = stations[i].y + phisicstrength*Force[i][1];
+                if (Math.abs(stations[i].x)>1e4){
+                    if (stations[i].x>0){
+                        stations[i].x = 1e4
+                    } else{
+                        stations[i].x = -1e4
+                    }
+                }
+                if (Math.abs(stations[i].y)>1e4){
+                    if (stations[i].y>0){
+                        stations[i].y = 1e4
+                    } else{
+                        stations[i].y = -1e4
+                    }
+                }
+            }
+        }
+        //Finalmente ponemos las estaciones sobre una cuadrícula
+
+        return [stations,StationDensities_Laplacematrix,I];
+    }
+
+    //Antiguo Dibujar
+
+    ctx.save();
+            ctx.strokeStyle = index === currentModelIndex ? '#ff0000' : '#888888';
+            ctx.lineWidth = linewidth/scale;
+            
+            for (let i = 0; i < stations.length; i++) {
+                for (let j = 0; j < stations.length; j++) {
+                    if (i == j) continue;
+                    if (StationDensities_Laplacematrix[i][j] != 0) {
+                        const fromStation = stations[j]; 
+                        const toStation = stations[i];
+                        ctx.beginPath();
+                        ctx.moveTo(
+                            xOffset + fromStation.x * miniScale,
+                            yOffset + fromStation.y * miniScale
+                        );
+                        ctx.lineTo(
+                            xOffset + toStation.x * miniScale,
+                            yOffset + toStation.y * miniScale
+                        );
+                        ctx.stroke();
+                    }
+                }
+            }
+            
+            // Dibujar estaciones
+            stations.forEach(station => {
+                ctx.beginPath();
+                ctx.arc(
+                    xOffset + station.x * miniScale,
+                    yOffset + station.y * miniScale,
+                    5/scale,
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fillStyle = station.type === 'T' ? '#ffaaaa' : '#aaaaff';
+                ctx.fill();
+                
+                if (index === currentModelIndex) {
+                    ctx.fillStyle = '#000';
+                    ctx.font = `${10/scale}px Arial`;
+                    ctx.textAlign = 'center';
+                    ctx.fillText(
+                        station.name,
+                        xOffset + station.x * miniScale,
+                        yOffset + station.y * miniScale - 10/scale
+                    );
+                }
+            });
+            ctx.restore();
+
+
+//Antiguo Layout
+
+function drawSimulationContent(ctx, currentScale) {
+        if (markovModels.length === 0 || currentModelIndex >= markovModels.length) return;
+        
+        const model = markovModels[currentModelIndex];
+        const Layout = model.Layout;
+        const stations = Layout[0];
+        const StationDensities_Laplacematrix = Layout[1];
+        
+        const canvas = resultsCanvasManager.canvas;
+        const centerX = canvas.width / 2 - resultsCanvasManager.panX;
+        const centerY = canvas.height / 2 - resultsCanvasManager.panY;
+        
+        // Aplicar transformaciones de zoom y pan
+        ctx.save();
+        ctx.translate(resultsCanvasManager.panX, resultsCanvasManager.panY);
+        ctx.scale(resultsCanvasManager.scale, resultsCanvasManager.scale);
+        
+        // Dibujar conexiones
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 2/currentScale;
+        
+        for (let i = 0; i < stations.length; i++) {
+            for (let j = 0; j < stations.length; j++) {
+                if (i == j) continue;
+                if (StationDensities_Laplacematrix[i][j] != 0) {
+                    const fromStation = stations[j]; 
+                    const toStation = stations[i];
+                    ctx.beginPath();
+                    ctx.moveTo(centerX + fromStation.x, centerY + fromStation.y);
+                    ctx.lineTo(centerX + toStation.x, centerY + toStation.y);
+                    ctx.stroke();
+                }
+            }
+        }
+        
+        // Dibujar estaciones
+        stations.forEach(station => {
+            ctx.beginPath();
+            ctx.arc(
+                centerX + station.x,
+                centerY + station.y,
+                8/currentScale,
+                0,
+                Math.PI * 2
+            );
+            ctx.fillStyle = station.type === 'T' ? '#ffaaaa' : '#aaaaff';
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 1/currentScale;
+            ctx.stroke();
+            
+            // Nombre de la estación
+            ctx.fillStyle = '#000';
+            ctx.font = `${12/currentScale}px Arial`;
+            ctx.textAlign = 'center';
+            ctx.fillText(
+                station.name,
+                centerX + station.x,
+                centerY + station.y - 15/currentScale
+            );
+        });
+        
+        ctx.restore();
+    }
+
+    //VIEJO PLANAR GRAPH
+
+    async function layoutAlmostPlanarGraph(vertices, edges) {
+        const g = new graphlib.Graph({ directed: false });
+        vertices.forEach(v => g.setNode(v));
+        edges.forEach(([u, v]) => g.setEdge(u, v));
+
+        const { planarSubgraph, remainingEdges } = findMaximalPlanarSubgraph(g);
+        const dot = toDot(planarSubgraph);
+        const graphviz = await window["@hpcc-js/wasm"].Graphviz.load();
+        const svg = await graphviz.layout(dot, "svg", "dot");
+
+        const positions = extractPositionsFromSvg(svg, planarSubgraph.nodes());
+        
+        remainingEdges.forEach(({ v, w }) => {
+            if (!positions[v] && positions[w]) {
+                positions[v] = findBestPositionNear(w, positions);
+            } else if (!positions[w] && positions[v]) {
+                positions[w] = findBestPositionNear(v, positions);
+            }
+        });
+
+        document.getElementById("graph-container").innerHTML = svg;
+        return positions;
+    }
+
+    function findMaximalPlanarSubgraph(g) {
+        const subgraph = new graphlib.Graph({ directed: false });
+        g.nodes().forEach(v => subgraph.setNode(v));
+        const remainingEdges = [];
+
+        g.edges().forEach(({ v, w }) => {
+            subgraph.setEdge(v, w);
+            try {
+                toDot(subgraph);
+            } catch (e) {
+                subgraph.removeEdge(v, w);
+                remainingEdges.push({ v, w });
+            }
+        });
+
+        return { planarSubgraph: subgraph, remainingEdges };
+    }
+
+    function toDot(g) {
+        let dot = "graph G {\n";
+        g.nodes().forEach(v => {
+            dot += `  "${v}";\n`;
+        });
+        g.edges().forEach(({ v, w }) => {
+            dot += `  "${v}" -- "${w}";\n`;
+        });
+        dot += "}";
+        return dot;
+    }
+
+    function extractPositionsFromSvg(svg, nodes) {
+        const positions = {};
+        nodes.forEach(node => {
+            const match = new RegExp(`<title>${node}</title>\\s*<ellipse[^>]*cx="([^"]+)" cy="([^"]+)"`).exec(svg);
+            if (match) {
+                positions[node] = {
+                    x: parseFloat(match[1]),
+                    y: parseFloat(match[2]),
+                };
+            }
+        });
+        return positions;
+    }
+
+    function findBestPositionNear(anchor, positions) {
+        const { x, y } = positions[anchor];
+        return { x: x + Math.random() * 0.5 - 0.25, y: y + Math.random() * 0.5 - 0.25 };
+    }
+
+    // Líneas de frecuencia ínfima
+
+    else{
+                    let line = Newline;
+                    line.end = line.stops[line.stops.length-1];
+                    line.stops.forEach((sstation,idx) => {
+                        const lineObject = {number : lines.length};//Índice en lines de la nueva línea
+                        lineObject.nextStop = line.stops[idx+1] ? line.stops[idx+1] : null;
+                        lineObject.prevStop = ((idx-1>=0) ? line.stops[idx-1] : null);
+                        if (stations[sstation.name].lines){
+                            stations[sstation.name].lines.push(lineObject)
+                        } else{
+                            stations[sstation.name].lines = [lineObject]
+                        }
+                    })
+                    lines.push(line);
+                }

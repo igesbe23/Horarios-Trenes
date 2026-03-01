@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Simulador de Red Ferroviaria</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <div class="top-div">
+            <h2>Simulador de Red Ferroviaria</h2>
+        </div>
+        
+        <div class="controls">
+            <div class="control-group">
+                <h3>Añadir Estación</h3>
+                <input type="text" id="stationName" placeholder="Nombre (T/P al inicio)">
+                <input type="number" id="platformCount" placeholder="Número de andenes" min="1" value="2">
+                <button onclick="railwayNetwork.addStation()">Añadir Estación</button>
+            </div>
+            
+            <div class="control-group">
+                <h3>Eliminar Estación</h3>
+                <input type="text" id="stationToDelete" placeholder="Nombre de estación">
+                <button onclick="railwayNetwork.deleteStationFromInput()">Eliminar Estación</button>
+            </div>
+            
+            <div class="control-group">
+                <h3>Conexiones</h3>
+                <select id="fromNode"></select>
+                <select id="toNode"></select>
+                <button onclick="railwayNetwork.addConnection()">Añadir Conexión</button>
+                <button onclick="railwayNetwork.removeConnection()">Eliminar Conexión</button>
+            </div>
+            <div class="control-group">
+                <h3>Guardar/Cargar Configuración</h3>
+                <button onclick="railwayNetwork.saveConfiguration()">Guardar Configuración</button>
+                <button onclick="railwayNetwork.loadConfiguration()">Cargar Configuración</button>
+            </div>            
+            <div class="control-group">
+                <h3>Controles</h3>
+                <button onclick="railwayNetwork.resetView()">Resetear Vista</button>
+                <div>Usa la rueda del ratón para hacer zoom</div>
+                <div>Arrastra con el botón izquierdo para moverte</div>
+            </div>
+        </div>
+        
+        <div class="canvas-container" id="canvasContainer1">
+            <canvas id="network"></canvas>
+        </div>
+        
+        <div class="bottom-div">
+            <div class="controls">
+                <div class="control-group">
+                    <h3>Frecuencias deseadas</h3>
+                    <input type="text" id="stationName2" placeholder="Anden + Nombre de estación">
+                    <input type="number" id="frecuency" placeholder="# Frecuencia acumulada">
+                    <button onclick="simulation.FrecCond()">Añadir frecuencia deseada (min)</button>
+                </div>
+                <div class="control-group">
+                    <h3>Frecuencia máxima</h3>
+                    <input type="number" id="maxfrecuency" placeholder="# Frecuencia más alta">
+                    <button onclick="simulation.maxFrecCond()">Modificar frecuencia más alta de la red (min)</button>
+                </div>
+                <div class="control-group">
+                    <h3>Eliminar frecuencias</h3>
+                    <input type="text" id="stationName3" placeholder="Anden + Nombre de estación">
+                    <button onclick="simulation.deletFrecCond()">Eliminar previa frecuencia deseada</button>
+                    <button onclick="simulation.deletAllFrecCond()">Eliminar todas las condiciones de frecuencia acumulada</button>
+                </div>
+                <div class="control-group">
+                    <h3>Frecuencia de salida de las terminales (T)</h3>
+                    <select id="terminal"></select>
+                    <input type="number" id="Tfrecuency" placeholder="# Frecuencia de salida">
+                    <button onclick="simulation.TerminalFrecCond()">Modificar frecuencia de salida (min)</button>
+                    <button onclick="simulation.resetTerminalFrec()">Resetear frecuencias de salida (min)</button>
+                </div>
+                <div class="simulation_controls">
+                    <div>Por defecto se establece una frecuencia (global) de salida de trenes de las terminales de 20min.</div>
+                    <div>Aclaración: una frecuencia de paso de X minutos significa que pasa 1 tren de media cada X minutos, es decir, X propiamente dicho hace referencia al periodo del evento. </div>
+                    <div>
+                        <button onclick="simulation.simulate()">Comenzar simulación</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="canvas-container" id="canvasContainer2">
+                <canvas id="results"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script src="eventBus.js"></script>
+    <script src="railwayNetwork.js"></script>
+
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+
+    <!-- Tu script layout -->
+    <script src="layout.js"></script>
+    
+
+    <script src="simulation.js"></script>
+    <script src="canvasManager.js"></script>
+    
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        // Crear instancias de CanvasManager
+        const networkCanvasManager = new CanvasManager('network', 'canvasContainer1');
+        const resultsCanvasManager = new CanvasManager('results', 'canvasContainer2');
+        
+        // Inicializar railwayNetwork con su manager
+        railwayNetwork.init(networkCanvasManager);
+        
+        // Inicializar simulation con su manager
+        simulation.init(resultsCanvasManager);
+        
+        // Configurar callbacks de tamaño (opcional, si es necesario)
+        networkCanvasManager.setContentSizeCallbacks(
+            () => railwayNetwork.contentWidth(),
+            () => railwayNetwork.contentHeight()
+        );
+        
+        // Resetear vistas iniciales
+        networkCanvasManager.resetView();
+        resultsCanvasManager.resetView();
+    });
+</script>
+</body>
+</html>
